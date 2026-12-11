@@ -328,6 +328,61 @@
         border: 1.5px solid #e2e8f0;
         padding: 0.4rem 0.75rem;
     }
+
+    .mr-search {
+        min-width: 220px;
+        border-radius: 0.625rem;
+        border: 1.5px solid #e2e8f0;
+        padding: 0.4rem 0.75rem;
+        font-size: 0.85rem;
+    }
+
+    .mr-req-group {
+        border-bottom: 1px solid #e2e8f0;
+    }
+
+    .mr-req-group:last-child { border-bottom: none; }
+
+    .mr-req-group.is-current .mr-req-head {
+        background: #ecfdf5;
+        border-left: 4px solid #14b8a6;
+    }
+
+    .mr-req-head {
+        padding: 1rem 1.5rem;
+        background: #fafbfc;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        flex-wrap: wrap;
+        gap: 0.75rem;
+        cursor: pointer;
+    }
+
+    .mr-req-head:hover { background: #f0fdfa; }
+
+    .mr-req-meta { font-size: 0.78rem; color: #64748b; }
+
+    .mr-latest-badge {
+        display: inline-flex;
+        align-items: center;
+        gap: 0.25rem;
+        margin-left: 0.4rem;
+        padding: 0.12rem 0.5rem;
+        border-radius: 2rem;
+        background: #0f766e;
+        color: #fff;
+        font-size: 0.68rem;
+        font-weight: 700;
+        letter-spacing: 0.04em;
+        text-transform: uppercase;
+        vertical-align: middle;
+    }
+
+    .mr-req-body { display: none; }
+    .mr-req-group.is-open .mr-req-body { display: block; }
+    .mr-req-group.is-open .mr-toggle-icon { transform: rotate(180deg); }
+    .mr-toggle-icon { transition: transform 0.15s ease; color: #64748b; }
 </style>
 @endsection
 
@@ -412,98 +467,133 @@
     <div class="mr-table-card mb-5">
         <div class="mr-table-head">
             <div>
-                <h5><i class="bi bi-table me-1 text-success"></i> All Requested Items</h5>
+                <h5><i class="bi bi-inboxes me-1 text-success"></i> Requisitions</h5>
                 <span class="record-count-badge">
                     <i class="bi bi-inboxes"></i>
-                    {{ $totalCount }} record{{ $totalCount !== 1 ? 's' : '' }}
+                    {{ ($requisitions ?? collect())->count() }} requisition{{ ($requisitions ?? collect())->count() !== 1 ? 's' : '' }}
+                    · {{ $totalCount }} line{{ $totalCount !== 1 ? 's' : '' }}
                 </span>
             </div>
+            @if(($requisitions ?? collect())->count() > 0)
+                <input type="search" class="mr-search" id="mrGroupSearch" placeholder="Search requisitions…">
+            @endif
         </div>
 
-        @if($listrequest->count() > 0)
-            <div class="table-responsive">
-                <table class="table mb-0 w-100" id="myRequestTable">
-                    <thead>
-                        <tr>
-                            <th>#</th>
-                            <th>Requisition No</th>
-                            <th>Item</th>
-                            <th>Source Store</th>
-                            <th>UoM</th>
-                            <th>Req. Qty</th>
-                            <th>Total Qty</th>
-                            <th>Issued Qty</th>
-                            <th>Total Issued</th>
-                            <th>Date Requested</th>
-                            <th>Date Issued</th>
-                            <th>Status</th>
-                        </tr>
-                    </thead>
-                    <tbody>
-                        @foreach($listrequest as $row)
-                            @php
-                                $issuedQty = $row->issuedQuantity();
-                                $reqMultiplier = $row->itemTotalQtyMultiplier();
-                                $totalReqQty = $row->effectiveRequestedQuantity();
-                                $totalIssuedQty = $row->effectiveIssuedQuantity();
-                                $issuedAt = $row->issuedAt();
-                                $statusClass = $row->statusClass();
-                            @endphp
-                            <tr>
-                                <td class="text-secondary">{{ $loop->iteration }}</td>
-                                <td><span class="req-no-badge">{{ $row->requisition_no }}</span></td>
-                                <td>
-                                    <div class="fw-semibold">{{ $row->itemname->name ?? '—' }}</div>
-                                    <span class="code-badge">{{ $row->itemcode->item_code ?? '—' }}</span>
-                                </td>
-                                <td>
-                                    <span class="source-store-badge">{{ $row->sourceStore->name ?? 'Central' }}</span>
-                                </td>
-                                <td>{{ $row->itemname->unitname->name ?? '—' }}</td>
-                                <td><span class="qty-requested">{{ number_format((int) $row->qty_requested) }}</span></td>
-                                <td>
-                                    <span class="qty-requested">{{ number_format($totalReqQty) }}</span>
-                                    @if($reqMultiplier && $totalReqQty !== (int) $row->qty_requested)
-                                        <span class="d-block date-time">{{ number_format((int) $row->qty_requested) }} × {{ number_format($reqMultiplier) }}</span>
-                                    @endif
-                                </td>
-                                <td>
-                                    <span class="qty-issued {{ $issuedQty > 0 ? '' : 'zero' }}">{{ number_format($issuedQty) }}</span>
-                                </td>
-                                <td>
-                                    <span class="qty-issued {{ $totalIssuedQty > 0 ? '' : 'zero' }}">{{ number_format($totalIssuedQty) }}</span>
-                                    @if($reqMultiplier && $totalIssuedQty !== $issuedQty)
-                                        <span class="d-block date-time">{{ number_format($issuedQty) }} × {{ number_format($reqMultiplier) }}</span>
-                                    @endif
-                                </td>
-                                <td class="date-cell">
-                                    {{ $row->created_at?->format('M d, Y') ?? '—' }}
-                                    <span class="date-time">{{ $row->created_at?->format('h:i A') }}</span>
-                                </td>
-                                <td class="date-cell {{ $issuedAt ? '' : 'empty' }}">
-                                    @if($issuedAt)
-                                        {{ $issuedAt->format('M d, Y') }}
-                                        <span class="date-time">{{ $issuedAt->format('h:i A') }}</span>
-                                    @else
-                                        —
-                                    @endif
-                                </td>
-                                <td>
-                                    <span class="status-badge {{ $statusClass }}">
-                                        @if($statusClass === 'fulfilled')<i class="bi bi-check-circle"></i>
-                                        @elseif($statusClass === 'partial')<i class="bi bi-pie-chart"></i>
-                                        @elseif($statusClass === 'rejected')<i class="bi bi-x-circle"></i>
-                                        @elseif($statusClass === 'approved')<i class="bi bi-patch-check"></i>
-                                        @else<i class="bi bi-clock"></i>
-                                        @endif
-                                        {{ $row->statusLabel() }}
-                                    </span>
-                                </td>
-                            </tr>
-                        @endforeach
-                    </tbody>
-                </table>
-            </div>
+        @if(($requisitions ?? collect())->count() > 0)
+            @foreach($requisitions as $group)
+                <div class="mr-req-group {{ $loop->first ? 'is-current is-open' : '' }}" data-search="{{ strtolower($group->requisition_no.' '.$group->status_label.' '.optional($group->source_store)->name.' '.$group->lines->map(fn ($row) => optional($row->itemname)->name.' '.optional($row->itemcode)->item_code)->join(' ')) }}">
+                    <div class="mr-req-head" role="button" tabindex="0">
+                        <div>
+                            <span class="req-no-badge">{{ $group->requisition_no }}</span>
+                            @if($loop->first)
+                                <span class="mr-latest-badge"><i class="bi bi-star-fill"></i> Latest</span>
+                            @endif
+                            <div class="mr-req-meta mt-1">
+                                {{ optional($group->source_store)->name ?? 'Central' }}
+                                · {{ $group->line_count }} item{{ $group->line_count !== 1 ? 's' : '' }}
+                                · {{ optional($group->submitted_at)->format('M d, Y h:i A') ?? '—' }}
+                            </div>
+                        </div>
+                        <div class="d-flex align-items-center gap-2 flex-wrap">
+                            <span class="qty-requested">{{ number_format($group->total_qty_requested) }} req.</span>
+                            <span class="qty-issued {{ $group->total_qty_issued > 0 ? '' : 'zero' }}">{{ number_format($group->total_qty_issued) }} issued</span>
+                            <span class="status-badge {{ $group->status_class }}">
+                                @if($group->status_class === 'fulfilled')<i class="bi bi-check-circle"></i>
+                                @elseif($group->status_class === 'partial')<i class="bi bi-pie-chart"></i>
+                                @elseif($group->status_class === 'rejected')<i class="bi bi-x-circle"></i>
+                                @elseif($group->status_class === 'approved')<i class="bi bi-patch-check"></i>
+                                @else<i class="bi bi-clock"></i>
+                                @endif
+                                {{ $group->status_label }}
+                            </span>
+                            <i class="bi bi-chevron-down mr-toggle-icon"></i>
+                        </div>
+                    </div>
+                    <div class="mr-req-body">
+                        <div class="table-responsive">
+                            <table class="table mb-0 w-100">
+                                <thead>
+                                    <tr>
+                                        <th>#</th>
+                                        <th>Item</th>
+                                        <th>Source Store</th>
+                                        <th>UoM</th>
+                                        <th>Req. Qty</th>
+                                        <th>Total Qty</th>
+                                        <th>Issued Qty</th>
+                                        <th>Total Issued</th>
+                                        <th>Date Requested</th>
+                                        <th>Date Issued</th>
+                                        <th>Status</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    @foreach($group->lines as $row)
+                                        @php
+                                            $issuedQty = $row->issuedQuantity();
+                                            $reqMultiplier = $row->itemTotalQtyMultiplier();
+                                            $totalReqQty = $row->effectiveRequestedQuantity();
+                                            $totalIssuedQty = $row->effectiveIssuedQuantity();
+                                            $issuedAt = $row->issuedAt();
+                                            $statusClass = $row->statusClass();
+                                        @endphp
+                                        <tr>
+                                            <td class="text-secondary">{{ $loop->iteration }}</td>
+                                            <td>
+                                                <div class="fw-semibold">{{ $row->itemname->name ?? '—' }}</div>
+                                                <span class="code-badge">{{ $row->itemcode->item_code ?? '—' }}</span>
+                                            </td>
+                                            <td>
+                                                <span class="source-store-badge">{{ $row->sourceStore->name ?? 'Central' }}</span>
+                                            </td>
+                                            <td>{{ $row->itemname->unitname->name ?? '—' }}</td>
+                                            <td><span class="qty-requested">{{ number_format((int) $row->qty_requested) }}</span></td>
+                                            <td>
+                                                <span class="qty-requested">{{ number_format($totalReqQty) }}</span>
+                                                @if($reqMultiplier && $totalReqQty !== (int) $row->qty_requested)
+                                                    <span class="d-block date-time">{{ number_format((int) $row->qty_requested) }} × {{ number_format($reqMultiplier) }}</span>
+                                                @endif
+                                            </td>
+                                            <td>
+                                                <span class="qty-issued {{ $issuedQty > 0 ? '' : 'zero' }}">{{ number_format($issuedQty) }}</span>
+                                            </td>
+                                            <td>
+                                                <span class="qty-issued {{ $totalIssuedQty > 0 ? '' : 'zero' }}">{{ number_format($totalIssuedQty) }}</span>
+                                                @if($reqMultiplier && $totalIssuedQty !== $issuedQty)
+                                                    <span class="d-block date-time">{{ number_format($issuedQty) }} × {{ number_format($reqMultiplier) }}</span>
+                                                @endif
+                                            </td>
+                                            <td class="date-cell">
+                                                {{ $row->created_at?->format('M d, Y') ?? '—' }}
+                                                <span class="date-time">{{ $row->created_at?->format('h:i A') }}</span>
+                                            </td>
+                                            <td class="date-cell {{ $issuedAt ? '' : 'empty' }}">
+                                                @if($issuedAt)
+                                                    {{ $issuedAt->format('M d, Y') }}
+                                                    <span class="date-time">{{ $issuedAt->format('h:i A') }}</span>
+                                                @else
+                                                    —
+                                                @endif
+                                            </td>
+                                            <td>
+                                                <span class="status-badge {{ $statusClass }}">
+                                                    @if($statusClass === 'fulfilled')<i class="bi bi-check-circle"></i>
+                                                    @elseif($statusClass === 'partial')<i class="bi bi-pie-chart"></i>
+                                                    @elseif($statusClass === 'rejected')<i class="bi bi-x-circle"></i>
+                                                    @elseif($statusClass === 'approved')<i class="bi bi-patch-check"></i>
+                                                    @else<i class="bi bi-clock"></i>
+                                                    @endif
+                                                    {{ $row->statusLabel() }}
+                                                </span>
+                                            </td>
+                                        </tr>
+                                    @endforeach
+                                </tbody>
+                            </table>
+                        </div>
+                    </div>
+                </div>
+            @endforeach
         @else
             <div class="mr-empty">
                 <div class="mr-empty-visual"><i class="bi bi-inbox"></i></div>
@@ -522,15 +612,25 @@
 @section('scripts')
 <script>
 $(document).ready(function () {
-    if ($('#myRequestTable').length && $.fn.DataTable) {
-        $('#myRequestTable').DataTable({
-            order: [[9, 'desc']],
-            pageLength: 15,
-            lengthMenu: [[10, 15, 25, 50, -1], [10, 15, 25, 50, 'All']],
-            language: { search: '', searchPlaceholder: 'Search requests…' },
-            columnDefs: [{ orderable: false, targets: 0 }],
+    $('.mr-req-head').on('click keydown', function (e) {
+        if (e.type === 'keydown' && e.key !== 'Enter' && e.key !== ' ') {
+            return;
+        }
+        e.preventDefault();
+        $(this).closest('.mr-req-group').toggleClass('is-open');
+    });
+
+    $('#mrGroupSearch').on('input', function () {
+        var q = String($(this).val() || '').toLowerCase().trim();
+        $('.mr-req-group').each(function () {
+            var haystack = String($(this).attr('data-search') || '');
+            var match = !q || haystack.indexOf(q) !== -1;
+            $(this).toggle(match);
+            if (match && q) {
+                $(this).addClass('is-open');
+            }
         });
-    }
+    });
 });
 </script>
 @endsection

@@ -774,8 +774,9 @@
                     <p class="modal-section-title">Company Details</p>
                     <div class="row g-3 mb-4">
                         <div class="col-md-6">
-                            <label class="form-label small fw-semibold">Email Address</label>
+                            <label class="form-label small fw-semibold">Email Address <span class="text-muted fw-normal">(optional)</span></label>
                             <input type="email" name="email" class="form-control" value="{{ old('email') }}" placeholder="email@company.com">
+                            @error('email') <small class="text-danger">{{ $message }}</small> @enderror
                         </div>
                         <div class="col-md-6">
                             <label class="form-label small fw-semibold">Company Name</label>
@@ -861,8 +862,8 @@
                     <p class="modal-section-title">Company Details</p>
                     <div class="row g-3 mb-4">
                         <div class="col-md-6">
-                            <label class="form-label small fw-semibold">Email Address</label>
-                            <input type="email" name="email" id="edit_email" class="form-control">
+                            <label class="form-label small fw-semibold">Email Address <span class="text-muted fw-normal">(optional)</span></label>
+                            <input type="email" name="email" id="edit_email" class="form-control" placeholder="email@company.com">
                             @error('email') <small class="text-danger">{{ $message }}</small> @enderror
                         </div>
                         <div class="col-md-6">

@@ -564,6 +564,7 @@ tfoot td {
                 
                 
                 <th>Invoice No</th>
+                <th>Requested By</th>
                 <th>Issued By</th>
                 <th>Date of Issue</th>
                 <th>Qty</th>
@@ -594,7 +595,8 @@ tfoot td {
                 <td>{{ $lists->storename->name}}</td>
                 
                 <td>{{ $lists->invoice_number}}</td>
-                <td>{{ $lists->staffname->name}}</td>
+                <td>{{ $lists->requestedByName() ?? '—' }}</td>
+                <td>{{ $lists->staffname->name ?? '—' }}</td>
                 <td>{{ Carbon\Carbon::parse($lists->created_at)->format('F jS, Y \a\t h:i A') }} </td>
                 <td><b>{{ rp_qty($lists->qty) }}</b></td>
                 <td><b>{{ rp_amt($lists->amount) }}</b></td>
@@ -611,7 +613,7 @@ tfoot td {
       </tbody>
       <tfoot>
         <tr>
-          <td colspan="9"><b style="float: right">TOTAL</b></td>
+          <td colspan="10"><b style="float: right">TOTAL</b></td>
                                                 <td><b>{{ rp_qty($totalqty) }}</b></td>
                                                 <td><b></b></td>
                                                 

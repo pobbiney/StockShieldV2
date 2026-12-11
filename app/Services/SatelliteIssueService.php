@@ -42,6 +42,13 @@ class SatelliteIssueService
             ->sum('qty');
     }
 
+    public function hasReceipt(int $itemId, int $storeId): bool
+    {
+        return SatelliteStockReceipt::where('item_id', $itemId)
+            ->where('store_id', $storeId)
+            ->exists();
+    }
+
     /**
      * @return array<int, array{receipt: SatelliteStockReceipt, qty: int}>
      */

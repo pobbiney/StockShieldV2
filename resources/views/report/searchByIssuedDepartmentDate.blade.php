@@ -21,7 +21,10 @@ $backUrl = route('IssuedItemsReport');
 
 @if(isset($liststock) && $liststock->count() > 0)
 @section('results-actions')
-<a href="{{ route('report.issued-item-date-department-print', ['department' => request()->department, 'start_date' => request()->start_date, 'end_date' => request()->end_date]) }}" target="_blank" class="btn-rp-print"><i class="bi bi-printer"></i> Print</a>
+<div class="d-flex flex-wrap gap-2">
+    <a href="{{ route('report.issued-item-date-department-print', ['department' => request()->department, 'start_date' => request()->start_date, 'end_date' => request()->end_date]) }}" target="_blank" class="btn-rp-print mb-0"><i class="bi bi-printer"></i> Print</a>
+    <a href="{{ route('report.issued-item-date-department-excel', ['department' => request()->department, 'start_date' => request()->start_date, 'end_date' => request()->end_date]) }}" class="btn-rp-excel"><i class="bi bi-file-earmark-excel"></i> Export Excel</a>
+</div>
 @endsection
 
 @section('results')
@@ -36,6 +39,7 @@ $backUrl = route('IssuedItemsReport');
                 <th>Issuing Store</th>
                 <th>Receiving Store</th>
                 <th>Invoice No</th>
+                <th>Requested By</th>
                 <th>Issued By</th>
                 <th>Date of Issue</th>
                 <th>Qty</th>
@@ -59,20 +63,32 @@ $backUrl = route('IssuedItemsReport');
                 <td>{{ $lists->issuefrom->name }}</td>
                 <td>{{ $lists->storename->name }}</td>
                 <td>{{ $lists->invoice_number }}</td>
-                <td>{{ $lists->staffname->name }}</td>
+                <td>{{ $lists->requestedByName() ?? '—' }}</td>
+                <td>{{ optional($lists->staffname)->name ?? '—' }}</td>
                 <td>{{ Carbon\Carbon::parse($lists->created_at)->format('F jS, Y \a\t h:i A') }}</td>
                 <td><b>{{ rp_qty($lists->qty) }}</b></td>
                 <td><b>{{ rp_amt($lists->amount) }}</b></td>
                 <td><b>{{ rp_amt($lineTotal) }}</b></td>
             </tr>
             @endforeach
-            <tr>
-                <td colspan="9"><b style="float: right">TOTAL</b></td>
-                <td><b>{{ rp_qty($totalqty) }}</b></td>
-                <td><b></b></td>
-                <td><b>{{ rp_amt($grandTotal) }}</b></td>
-            </tr>
         </tbody>
+        <tfoot>
+            <tr>
+                <th></th>
+                <th></th>
+                <th></th>
+                <th></th>
+                <th></th>
+                <th></th>
+                <th></th>
+                <th></th>
+                <th></th>
+                <th class="text-end">TOTAL</th>
+                <th>{{ rp_qty($totalqty) }}</th>
+                <th></th>
+                <th>{{ rp_amt($grandTotal) }}</th>
+            </tr>
+        </tfoot>
     </table>
 </div>
 @endsection

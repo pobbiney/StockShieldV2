@@ -253,7 +253,8 @@ Route::get('/commodityreport-print',[ReportDetailsController::class, 'printCommo
 
 Route::get('DetailedCommodityReport',[ReportDetailsController::class,'getDetailedCommodityReportView'])->name('DetailedCommodityReport'); 
 Route::post('DetailedCommodityReport',[ReportDetailsController::class,'searchCommodityDetailReport'])->name('report.searchCommodityDetails-report');
-Route::get('/commoditydetailedreport-print',[ReportDetailsController::class, 'printCommodityDetailReport'])->middleware('auth')  ->name('report.commoditydetailedreport-print');
+Route::match(['get', 'post'], '/commoditydetailedreport-print',[ReportDetailsController::class, 'printCommodityDetailReport'])->middleware('auth')->name('report.commoditydetailedreport-print');
+Route::match(['get', 'post'], '/commoditydetailedreport-excel',[ReportDetailsController::class, 'exportCommodityDetailReport'])->middleware('auth')->name('report.commoditydetailedreport-excel');
 Route::get('/summary-report-print',[ReportDetailsController::class, 'printSummaryReport'])->middleware('auth')  ->name('report.summary-report-print');
 
 Route::get('searchIssuedItemByDepartment',[ReportController::class,'searchIssueItemByDepartmentView'])->name('searchIssuedItemByDepartment');
@@ -270,6 +271,9 @@ Route::post('searchByIssuedDepartmentDate',[ReportController::class,'searchByIss
 Route::get('/issued-item-date-department-print',
     [ReportController::class, 'printIssuedItemDateDepartReport'])
     ->middleware('auth')  ->name('report.issued-item-date-department-print');
+Route::get('/issued-item-date-department-excel',
+    [ReportController::class, 'exportIssuedItemDateDepartReport'])
+    ->middleware('auth')->name('report.issued-item-date-department-excel');
 
 Route::get('searchIssuedItemByDepartmentDateIntev',[ReportController::class,'getsearchIssuedItemByDepartDateIntevView'])->name('searchIssuedItemByDepartmentDateIntev');
 Route::post('searchIssuedItemByDepartmentDateIntev',[ReportController::class,'searchIssuedItemByDepartDateIntev'])->name('report.searchIssuedItemBydepartmentDateIntev-report');

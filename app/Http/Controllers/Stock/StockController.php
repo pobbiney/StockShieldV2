@@ -36,6 +36,7 @@ use Maatwebsite\Excel\Facades\Excel;
  
 use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Crypt;
+use RuntimeException;
 
 
 class StockController extends Controller
@@ -1512,111 +1513,96 @@ class StockController extends Controller
         $request->validate([
             'issue_id' => 'required|array'
         ]);
-    $invoiceNo = 'INV-' . date('YmdHis') . '-' . strtoupper(Str::random(6));
-        $lastInvoice = null;
+        $invoiceNo = 'INV-' . date('YmdHis') . '-' . strtoupper(Str::random(6));
         $notifiedStores = [];
         $processedRequisitions = [];
-        
 
-        foreach ($request->issue_id as $issueId) {
-            $issueKey = (string) $issueId;
-            $isSatelliteIssue = str_starts_with($issueKey, 's');
+        try {
+            DB::transaction(function () use ($request, $invoiceNo, &$notifiedStores, &$processedRequisitions) {
+                foreach ($request->issue_id as $issueId) {
+                    $issueKey = (string) $issueId;
+                    $isSatelliteIssue = str_starts_with($issueKey, 's');
 
-            if ($isSatelliteIssue) {
-                $issue = SatelliteItemIssue::where('id', (int) substr($issueKey, 1))
-                    ->submittedForHodApproval()
-                    ->first();
-            } else {
-                $issue = ItemIssue::where('id', $issueKey)
-                    ->submittedForHodApproval()
-                    ->first();
-            }
+                    if ($isSatelliteIssue) {
+                        $issue = SatelliteItemIssue::where('id', (int) substr($issueKey, 1))
+                            ->submittedForHodApproval()
+                            ->lockForUpdate()
+                            ->first();
+                    } else {
+                        $issue = ItemIssue::where('id', $issueKey)
+                            ->submittedForHodApproval()
+                            ->lockForUpdate()
+                            ->first();
+                    }
 
-            if (!$issue) {
-                continue;
-            }
+                    if (!$issue) {
+                        continue;
+                    }
 
-            $processedRequisitions[$issue->requisition_no] = true;
+                    $processedRequisitions[$issue->requisition_no] = true;
 
-            $approvedQty = (int) ($request->qty[$issueKey] ?? 0);
+                    $approvedQty = (int) ($request->qty[$issueKey] ?? 0);
 
-            if ($approvedQty <= 0) {
-                continue;
-            }
+                    if ($approvedQty <= 0) {
+                        continue;
+                    }
 
-            if ($issue instanceof SatelliteItemIssue) {
-                $receipt = SatelliteStockReceipt::find($issue->satellite_stock_receipt_id);
+                    $itemName = $issue->itemname->name ?? 'Item';
 
-                if (!$receipt) {
-                    return back()->with('message_error', 'Satellite stock not found for '.$issue->itemname->name);
+                    if ($issue instanceof SatelliteItemIssue) {
+                        $this->applySatelliteIssueAllocations(
+                            $issue,
+                            $this->allocateSatelliteIssueQty($issue, $approvedQty, $itemName),
+                            $invoiceNo
+                        );
+                    } else {
+                        $this->applyCentralIssueAllocations(
+                            $issue,
+                            $this->allocateCentralIssueQty($issue, $approvedQty, $itemName),
+                            $invoiceNo
+                        );
+                    }
+
+                    if ($issue->item_request_id) {
+                        $totalIssued = (int) ItemIssue::where('item_request_id', $issue->item_request_id)
+                            ->where('status', 'issued')
+                            ->sum('qty');
+                        $totalIssued += (int) SatelliteItemIssue::where('item_request_id', $issue->item_request_id)
+                            ->where('status', 'issued')
+                            ->sum('qty');
+
+                        ItemRequest::where('id', $issue->item_request_id)->update([
+                            'qty_issued' => $totalIssued,
+                            'status'     => 'issued',
+                        ]);
+                    } else {
+                        ItemRequest::where('requisition_no', $issue->requisition_no)
+                            ->where('item_id', $issue->item_id)
+                            ->where('store_id', $issue->issue_to)
+                            ->update(['status' => 'issued']);
+                    }
+
+                    $satelliteStoreId = (int) $issue->issue_to;
+                    if ($satelliteStoreId && !isset($notifiedStores[$satelliteStoreId])) {
+                        $notifiedStores[$satelliteStoreId] = $issue->requisition_no;
+                    }
                 }
+            });
+        } catch (RuntimeException $e) {
+            return back()->with('message_error', $e->getMessage());
+        }
 
-                if ($approvedQty > (int) $receipt->qty) {
-                    return back()->with('message_error', 'Insufficient stock for '.$issue->itemname->name);
-                }
-
-                $receipt->qty = (int) $receipt->qty - $approvedQty;
-                $receipt->save();
-            } else {
-                $stock = ApproveStock::where('item_id', $issue->item_id)
-                    ->where('batch_number', $issue->batch_number)
-                    ->where('store_id', $issue->store_id)
-                    ->first();
-
-                if (!$stock) {
-                    return back()->with('message_error', 'Stock not found for '.$issue->itemname->name);
-                }
-
-                if ($approvedQty > $stock->qty) {
-                    return back()->with('message_error', 'Insufficient stock for '.$issue->itemname->name);
-                }
-
-                $stock->qty -= $approvedQty;
-                $stock->save();
-            }
-
-            $issue->qty = $approvedQty;
-            $issue->invoice_number = $invoiceNo;
-            $issue->issued_by = Auth::id();
-            $issue->status = 'issued';
-            $issue->status_two = 'issued';
-            $issue->save();
-
-            if ($issue->item_request_id) {
-                $totalIssued = (int) ItemIssue::where('item_request_id', $issue->item_request_id)
-                    ->where('status', 'issued')
-                    ->sum('qty');
-                $totalIssued += (int) SatelliteItemIssue::where('item_request_id', $issue->item_request_id)
-                    ->where('status', 'issued')
-                    ->sum('qty');
-
-                ItemRequest::where('id', $issue->item_request_id)->update([
-                    'qty_issued' => $totalIssued,
-                    'status'     => 'issued',
-                ]);
-            } else {
-                ItemRequest::where('requisition_no', $issue->requisition_no)
-                    ->where('item_id', $issue->item_id)
-                    ->where('store_id', $issue->issue_to)
-                    ->update(['status' => 'issued']);
-            }
-
-            $lastInvoice = $invoiceNo;
-
-            $satelliteStoreId = (int) $issue->issue_to;
-            if ($satelliteStoreId && !isset($notifiedStores[$satelliteStoreId])) {
-                $storeName = Store::find($satelliteStoreId)?->name ?? 'satellite store';
-                $this->notifications->notifyUsersForAction(
-                    NotificationService::TYPE_ISSUE_APPROVED,
-                    'Stock Issued — Receive Required',
-                    "Items have been issued to {$storeName}. Please receive stock into inventory.",
-                    'ReceiveStock',
-                    $issue->requisition_no,
-                    $satelliteStoreId,
-                    [Auth::id()]
-                );
-                $notifiedStores[$satelliteStoreId] = true;
-            }
+        foreach ($notifiedStores as $satelliteStoreId => $requisitionNo) {
+            $storeName = Store::find($satelliteStoreId)?->name ?? 'satellite store';
+            $this->notifications->notifyUsersForAction(
+                NotificationService::TYPE_ISSUE_APPROVED,
+                'Stock Issued — Receive Required',
+                "Items have been issued to {$storeName}. Please receive stock into inventory.",
+                'ReceiveStock',
+                $requisitionNo,
+                $satelliteStoreId,
+                [Auth::id()]
+            );
         }
 
         foreach (array_keys($processedRequisitions) as $requisitionNo) {
@@ -1628,6 +1614,236 @@ class StockController extends Controller
 
         return redirect()->route('IssueApproval')
             ->with('message_success', 'Issues approved successfully');
+    }
+
+    /**
+     * @return array<int, array{stock: ApproveStock, qty: int}>
+     */
+    protected function allocateCentralIssueQty(ItemIssue $issue, int $approvedQty, string $itemName): array
+    {
+        $remaining = $approvedQty;
+        $allocations = [];
+        $usedIds = [];
+
+        $prepared = ApproveStock::where('item_id', $issue->item_id)
+            ->where('batch_number', $issue->batch_number)
+            ->where('store_id', $issue->store_id)
+            ->lockForUpdate()
+            ->first();
+
+        if ($prepared && (int) $prepared->qty > 0 && $this->stockBatchIsUsable($prepared->expiry_date)) {
+            $take = min($remaining, (int) $prepared->qty);
+            $allocations[] = ['stock' => $prepared, 'qty' => $take];
+            $usedIds[] = (int) $prepared->id;
+            $remaining -= $take;
+        } elseif ($prepared) {
+            $usedIds[] = (int) $prepared->id;
+        }
+
+        if ($remaining > 0) {
+            $others = ApproveStock::where('item_id', $issue->item_id)
+                ->where('store_id', $issue->store_id)
+                ->where('status', 'approved')
+                ->where('qty', '>', 0)
+                ->whereDate('expiry_date', '>=', now())
+                ->when($usedIds, fn ($query) => $query->whereNotIn('id', $usedIds))
+                ->orderBy('expiry_date')
+                ->orderBy('id')
+                ->lockForUpdate()
+                ->get();
+
+            foreach ($others as $stock) {
+                if ($remaining <= 0) {
+                    break;
+                }
+
+                $take = min($remaining, (int) $stock->qty);
+                if ($take <= 0) {
+                    continue;
+                }
+
+                $allocations[] = ['stock' => $stock, 'qty' => $take];
+                $remaining -= $take;
+            }
+        }
+
+        if ($remaining > 0 || empty($allocations)) {
+            throw new RuntimeException('Insufficient stock for '.$itemName.'. No further batches of this item are available.');
+        }
+
+        return $allocations;
+    }
+
+    /**
+     * @param  array<int, array{stock: ApproveStock, qty: int}>  $allocations
+     */
+    protected function applyCentralIssueAllocations(ItemIssue $issue, array $allocations, string $invoiceNo): void
+    {
+        foreach ($allocations as $index => $allocation) {
+            /** @var ApproveStock $stock */
+            $stock = $allocation['stock'];
+            $qty = (int) $allocation['qty'];
+
+            $stock->qty = (int) $stock->qty - $qty;
+            $stock->save();
+
+            if ($index === 0) {
+                $issue->stock_id = $stock->stock_id;
+                $issue->batch_number = $stock->batch_number;
+                $issue->amount = $stock->amount;
+                $issue->qty = $qty;
+                $issue->invoice_number = $invoiceNo;
+                $issue->issued_by = Auth::id();
+                $issue->status = 'issued';
+                $issue->status_two = 'issued';
+                $issue->save();
+                continue;
+            }
+
+            ItemIssue::create([
+                'stock_id'        => $stock->stock_id,
+                'item_id'         => $issue->item_id,
+                'batch_number'    => $stock->batch_number,
+                'qty_requested'   => $issue->qty_requested,
+                'qty'             => $qty,
+                'amount'          => $stock->amount,
+                'requisition_no'  => $issue->requisition_no,
+                'item_request_id' => $issue->item_request_id,
+                'issue_to'        => $issue->issue_to,
+                'store_id'        => $stock->store_id ?? $issue->store_id,
+                'created_by'      => $issue->created_by,
+                'issued_by'       => Auth::id(),
+                'invoice_number'  => $invoiceNo,
+                'status'          => 'issued',
+                'status_two'      => 'issued',
+            ]);
+        }
+    }
+
+    /**
+     * @return array<int, array{receipt: SatelliteStockReceipt, qty: int}>
+     */
+    protected function allocateSatelliteIssueQty(SatelliteItemIssue $issue, int $approvedQty, string $itemName): array
+    {
+        $remaining = $approvedQty;
+        $allocations = [];
+        $usedIds = [];
+
+        $prepared = $issue->satellite_stock_receipt_id
+            ? SatelliteStockReceipt::where('id', $issue->satellite_stock_receipt_id)->lockForUpdate()->first()
+            : null;
+
+        if ($prepared && (int) $prepared->qty > 0 && $this->satelliteReceiptIsUsable($prepared)) {
+            $take = min($remaining, (int) $prepared->qty);
+            $allocations[] = ['receipt' => $prepared, 'qty' => $take];
+            $usedIds[] = (int) $prepared->id;
+            $remaining -= $take;
+        } elseif ($prepared) {
+            $usedIds[] = (int) $prepared->id;
+        }
+
+        if ($remaining > 0) {
+            $others = SatelliteStockReceipt::where('item_id', $issue->item_id)
+                ->where('store_id', $issue->store_id)
+                ->where('qty', '>', 0)
+                ->where(function ($query) {
+                    $query->whereNull('expiry_date')
+                        ->orWhereDate('expiry_date', '>=', now());
+                })
+                ->when($usedIds, fn ($query) => $query->whereNotIn('id', $usedIds))
+                ->orderBy('expiry_date')
+                ->orderBy('id')
+                ->lockForUpdate()
+                ->get();
+
+            foreach ($others as $receipt) {
+                if ($remaining <= 0) {
+                    break;
+                }
+
+                $take = min($remaining, (int) $receipt->qty);
+                if ($take <= 0) {
+                    continue;
+                }
+
+                $allocations[] = ['receipt' => $receipt, 'qty' => $take];
+                $remaining -= $take;
+            }
+        }
+
+        if ($remaining > 0 || empty($allocations)) {
+            throw new RuntimeException('Insufficient stock for '.$itemName.'. No further batches of this item are available.');
+        }
+
+        return $allocations;
+    }
+
+    /**
+     * @param  array<int, array{receipt: SatelliteStockReceipt, qty: int}>  $allocations
+     */
+    protected function applySatelliteIssueAllocations(SatelliteItemIssue $issue, array $allocations, string $invoiceNo): void
+    {
+        foreach ($allocations as $index => $allocation) {
+            /** @var SatelliteStockReceipt $receipt */
+            $receipt = $allocation['receipt'];
+            $qty = (int) $allocation['qty'];
+
+            $receipt->qty = (int) $receipt->qty - $qty;
+            $receipt->save();
+
+            if ($index === 0) {
+                $issue->satellite_stock_receipt_id = $receipt->id;
+                $issue->stock_id = $receipt->stock_id;
+                $issue->batch_number = $receipt->batch_number;
+                $issue->amount = $receipt->amount;
+                $issue->qty = $qty;
+                $issue->invoice_number = $invoiceNo;
+                $issue->issued_by = Auth::id();
+                $issue->status = 'issued';
+                $issue->status_two = 'issued';
+                $issue->save();
+                continue;
+            }
+
+            SatelliteItemIssue::create([
+                'satellite_stock_receipt_id' => $receipt->id,
+                'stock_id'                   => $receipt->stock_id,
+                'item_id'                    => $issue->item_id,
+                'unit_id'                    => $issue->unit_id,
+                'requisition_unit'           => $issue->requisition_unit,
+                'batch_number'               => $receipt->batch_number,
+                'qty_requested'              => $issue->qty_requested,
+                'qty'                        => $qty,
+                'amount'                     => $receipt->amount,
+                'requisition_no'             => $issue->requisition_no,
+                'item_request_id'            => $issue->item_request_id,
+                'issue_to'                   => $issue->issue_to,
+                'store_id'                   => $receipt->store_id ?? $issue->store_id,
+                'created_by'                 => $issue->created_by,
+                'issued_by'                  => Auth::id(),
+                'invoice_number'             => $invoiceNo,
+                'status'                     => 'issued',
+                'status_two'                 => 'issued',
+            ]);
+        }
+    }
+
+    protected function stockBatchIsUsable($expiryDate): bool
+    {
+        if (!$expiryDate) {
+            return false;
+        }
+
+        return Carbon::parse($expiryDate)->startOfDay()->gte(now()->startOfDay());
+    }
+
+    protected function satelliteReceiptIsUsable(SatelliteStockReceipt $receipt): bool
+    {
+        if (!$receipt->expiry_date) {
+            return true;
+        }
+
+        return Carbon::parse($receipt->expiry_date)->startOfDay()->gte(now()->startOfDay());
     }
     
 

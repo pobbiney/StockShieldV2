@@ -76,6 +76,13 @@ protected $fillable = [
     {
         return $this->belongsTo(ItemRequest::class, 'item_request_id');
     }
+
+    public function requestedByName(): ?string
+    {
+        $name = optional(optional($this->itemRequest)->staffname)->name;
+
+        return $name ?: null;
+    }
       public function itemcode()
 	{
 		return $this->belongsTo(Item::class, 'item_id' ,'id'); // 'itemID' is the foreign key

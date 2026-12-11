@@ -282,7 +282,7 @@
         @if(($groupedIssues ?? collect())->isNotEmpty())
             <div class="approve-note">
                 <i class="bi bi-info-circle me-1"></i>
-                Items are grouped by product. Multiple batches (FEFO) appear under each item. Confirm total quantities to approve — stock will be <strong>deducted per batch</strong> and an invoice generated.
+                Items are grouped by product. Confirm total quantities to approve — if the prepared batch is short or empty, stock is taken from the <strong>next available batch</strong> of the same item.
             </div>
 
             <form method="POST" action="{{ route('approveIssue-process') }}" id="approveIssueForm">
@@ -308,13 +308,15 @@
                                 @php
                                     $preparedQty = (int) $group->prepared_qty;
                                     $totalBalance = (int) $group->total_balance;
-                                    $stockClass = $totalBalance <= 0 ? 'none' : ($totalBalance < $preparedQty ? 'low' : 'ok');
+                                    $availableQty = (int) ($group->available_qty ?? $totalBalance);
+                                    $stockClass = $availableQty <= 0 ? 'none' : ($availableQty < $preparedQty ? 'low' : 'ok');
                                 @endphp
                                 <tr class="issue-group"
                                     data-item-id="{{ $group->item_id }}"
                                     data-item-name="{{ $group->itemname->name ?? 'Item' }}"
                                     data-prepared="{{ $preparedQty }}"
-                                    data-balance="{{ $totalBalance }}">
+                                    data-balance="{{ $totalBalance }}"
+                                    data-available="{{ $availableQty }}">
                                     <td>{{ $loop->iteration }}</td>
                                     <td><code>{{ $group->itemcode->item_code ?? '—' }}</code></td>
                                     <td class="fw-semibold">{{ $group->itemname->name ?? '—' }}</td>
@@ -332,6 +334,9 @@
                                             @foreach($group->lines as $line)
                                                 <span>{{ $line->batch_number }}: {{ $line->prepared_qty }} prep · {{ $line->balance }} avail</span>
                                             @endforeach
+                                            @foreach($group->extra_batches ?? [] as $extra)
+                                                <span>{{ $extra['batch_number'] }}: 0 prep · {{ $extra['qty'] }} avail (next batch)</span>
+                                            @endforeach
                                         </div>
                                         @foreach($group->lines as $line)
                                             <span class="issue-line d-none"
@@ -342,7 +347,7 @@
                                             <input type="hidden" name="qty[{{ $line->issue_id }}]" value="0" class="issue-qty-hidden" data-issue-id="{{ $line->issue_id }}">
                                         @endforeach
                                     </td>
-                                    <td><span class="stock-badge {{ $stockClass }}">{{ $totalBalance > 0 ? number_format($totalBalance) : 'Out' }}</span></td>
+                                    <td><span class="stock-badge {{ $stockClass }}">{{ $availableQty > 0 ? number_format($availableQty) : 'Out' }}</span></td>
                                     <td><span class="qty-badge">{{ number_format($group->requested_qty) }}</span></td>
                                     <td><span class="qty-badge" style="background:rgba(59,130,246,0.1);color:#2563eb;">{{ number_format($preparedQty) }}</span></td>
                                     <td>
@@ -350,7 +355,7 @@
                                                class="form-control qty-input qty-to-approve-group"
                                                value="{{ old('group_qty.' . $group->item_id, $preparedQty) }}"
                                                min="0"
-                                               max="{{ max($preparedQty, $totalBalance) }}"
+                                               max="{{ $preparedQty }}"
                                                required>
                                         @if($group->lines->count() > 1)
                                             <small class="text-muted d-block mt-1" style="font-size:0.68rem;">Split across batches on approve</small>
@@ -514,7 +519,10 @@ $(document).ready(function () {
             var group = $(this);
             var itemName = group.data('item-name');
             var totalPrepared = parseInt(group.data('prepared'), 10) || 0;
-            var totalBalance = parseInt(group.data('balance'), 10) || 0;
+            var totalAvailable = parseInt(group.data('available'), 10);
+            if (isNaN(totalAvailable)) {
+                totalAvailable = parseInt(group.data('balance'), 10) || 0;
+            }
             var input = group.find('.qty-to-approve-group');
             var totalApprove = parseInt(input.val(), 10);
 
@@ -538,8 +546,8 @@ $(document).ready(function () {
                 return;
             }
 
-            if (totalApprove > totalBalance) {
-                errors.push(itemName + ': insufficient stock balance (' + totalBalance + ' available across batches).');
+            if (totalApprove > totalAvailable) {
+                errors.push(itemName + ': insufficient stock balance (' + totalAvailable + ' available across batches).');
                 input.addClass('is-invalid');
                 return;
             }
@@ -553,8 +561,7 @@ $(document).ready(function () {
                 var line = $(this);
                 var issueId = line.data('issue-id');
                 var prepared = parseInt(line.data('prepared'), 10) || 0;
-                var balance = parseInt(line.data('balance'), 10) || 0;
-                var allocate = Math.min(remaining, prepared, balance);
+                var allocate = Math.min(remaining, prepared);
 
                 if (allocate > 0) {
                     form.find('.issue-qty-hidden[data-issue-id="' + issueId + '"]').val(allocate);

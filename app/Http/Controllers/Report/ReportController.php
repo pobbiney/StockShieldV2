@@ -2,15 +2,18 @@
 
 namespace App\Http\Controllers\Report;
 
+use App\Exports\IssuedDepartmentDateExport;
 use App\Http\Controllers\Controller;
 use App\Models\Item;
 use App\Models\ItemIssue;
+use App\Models\ItemRequest;
 use App\Models\SatelliteItemIssue;
 use App\Models\Stock;
 use App\Models\Store;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
+use Maatwebsite\Excel\Facades\Excel;
 
 class ReportController extends Controller
 {
@@ -1009,78 +1012,103 @@ public function searchStockLevelReport(Request $request)
 
      public function searchByIssuedDepartDate(Request $request)
     {
-       $request->validate([
-        'start_date' => 'required|date',
-        'end_date' => 'required|date',
-        'department' => 'required',
-    ]);
+        $listdept = array_map('intval', explode('~', Auth::user()->department_id));
+        $liststores = Store::whereIn('id', $listdept)->get();
+        $liststock = $this->issuedDepartmentDateItems($request);
 
-       
-       
-      $listdept = array_map('intval', explode('~', Auth::user()->department_id)); // cast to int
-        $liststores = Store::whereIn('id', $listdept)->get(); 
-       $liststock = ItemIssue::where('issue_to', $request->department)
-    ->where(function($query) {
-        $query->where('status', 'issued');
-            
-    }) ->whereBetween('created_at', [
-            $request->start_date . ' 00:00:00',
-            $request->end_date . ' 23:59:59'
-        ])
- 
-    ->orderBy('id', 'DESC')
-    ->get();
-
- 
         if ($liststock->count() > 0) {
-
-            return view(
-                'report.searchByIssuedDepartmentDate',
-                compact('liststock', 'liststores'  )
-            )->with(
-                'message_success',
-                $liststock->count().' Items(s) found'
-            );
-
-        } else {
-
             return view(
                 'report.searchByIssuedDepartmentDate',
                 compact('liststock', 'liststores')
             )->with(
-                'message_error',
-                'No Items found'
+                'message_success',
+                $liststock->count().' Items(s) found'
             );
         }
+
+        return view(
+            'report.searchByIssuedDepartmentDate',
+            compact('liststock', 'liststores')
+        )->with(
+            'message_error',
+            'No Items found'
+        );
     }
 
-       public function printIssuedItemDateDepartReport(Request $request)
+    public function printIssuedItemDateDepartReport(Request $request)
     {
-      
-        
-
-           $startDate = $request->start_date;
-          $endDate   = $request->end_date;
-       $listdept = array_map('intval', explode('~', Auth::user()->department_id)); // cast to int
-        $liststores = Store::whereIn('id', $listdept)->get(); 
-       $liststock = ItemIssue::where('issue_to', $request->department)
-    ->where(function($query) {
-        $query->where('status', 'issued');
-            
-    }) ->whereBetween('created_at', [
-            $request->start_date . ' 00:00:00',
-            $request->end_date . ' 23:59:59'
-        ])
- 
-    ->orderBy('id', 'DESC')
-    ->get();
+        $startDate = $request->start_date;
+        $endDate = $request->end_date;
+        $listdept = array_map('intval', explode('~', Auth::user()->department_id));
+        $liststores = Store::whereIn('id', $listdept)->get();
+        $liststock = $this->issuedDepartmentDateItems($request);
         $store = Store::find($request->department);
 
-    return view(
-        'report.printIssuedItemDepartmentDate',
-        compact('liststock', 'store','liststores', 'startDate',
-            'endDate')
-    );
+        return view(
+            'report.printIssuedItemDepartmentDate',
+            compact('liststock', 'store', 'liststores', 'startDate', 'endDate')
+        );
+    }
+
+    public function exportIssuedItemDateDepartReport(Request $request)
+    {
+        $liststock = $this->issuedDepartmentDateItems($request);
+        $store = Store::find($request->department);
+        $startDate = $request->start_date;
+        $endDate = $request->end_date;
+
+        $filename = 'issued-department-date';
+        if ($startDate && $endDate) {
+            $filename .= "-{$startDate}-to-{$endDate}";
+        }
+        $filename .= '.xlsx';
+
+        return Excel::download(
+            new IssuedDepartmentDateExport($liststock, $startDate, $endDate, $store?->name),
+            $filename
+        );
+    }
+
+    protected function issuedDepartmentDateItems(Request $request)
+    {
+        $request->validate([
+            'start_date' => 'required|date',
+            'end_date' => 'required|date',
+            'department' => 'required',
+        ]);
+
+        $issues = ItemIssue::with(['itemname.unitname', 'issuefrom', 'storename', 'staffname', 'itemRequest.staffname'])
+            ->where('issue_to', $request->department)
+            ->where('status', 'issued')
+            ->whereBetween('created_at', [
+                $request->start_date.' 00:00:00',
+                $request->end_date.' 23:59:59',
+            ])
+            ->orderBy('id', 'DESC')
+            ->get();
+
+        $missingReqNos = $issues
+            ->filter(fn ($issue) => ! $issue->itemRequest && $issue->requisition_no)
+            ->pluck('requisition_no')
+            ->unique()
+            ->values();
+
+        if ($missingReqNos->isNotEmpty()) {
+            $requesters = ItemRequest::with('staffname')
+                ->whereIn('requisition_no', $missingReqNos)
+                ->orderBy('id')
+                ->get()
+                ->unique('requisition_no')
+                ->keyBy('requisition_no');
+
+            $issues->each(function ($issue) use ($requesters) {
+                if (! $issue->itemRequest && $issue->requisition_no && $requesters->has($issue->requisition_no)) {
+                    $issue->setRelation('itemRequest', $requesters->get($issue->requisition_no));
+                }
+            });
+        }
+
+        return $issues;
     }
 
      public function getsearchIssuedItemByDepartDateIntevView()

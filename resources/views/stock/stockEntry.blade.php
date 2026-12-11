@@ -13,6 +13,7 @@
         ? round(($storeBreakdown->sortByDesc('count')->first()['count'] / $pendingCount) * 100)
         : 0;
     $oldAddItem = old('item') ? $getItemid->firstWhere('id', (int) old('item')) : null;
+    $oldAddSupplier = old('supplier') ? $listsup->firstWhere('id', (int) old('supplier')) : null;
     $stockItemsJson = $getItemid->map(function ($item) {
         return [
             'id' => $item->id,
@@ -20,6 +21,16 @@
             'name' => $item->name ?? '',
             'store' => optional($item->storename)->name ?? '',
             'storeId' => (int) $item->store_id,
+        ];
+    })->values();
+    $stockSuppliersJson = $listsup->map(function ($sup) {
+        $company = trim((string) ($sup->company ?? ''));
+        $contact = trim((string) ($sup->supplier ?? ''));
+
+        return [
+            'id' => $sup->id,
+            'name' => $company !== '' ? $company : $contact,
+            'code' => ($company !== '' && $contact !== '' && strcasecmp($company, $contact) !== 0) ? $contact : '',
         ];
     })->values();
 @endphp
@@ -853,16 +864,23 @@
                         <div class="section-label">Supplier &amp; References</div>
                         <div class="row g-3">
                             <div class="col-md-4">
-                                <label class="form-label" for="add_supplier">Supplier <span class="text-danger">*</span></label>
-                                <select class="form-select" name="supplier" id="add_supplier">
-                                    <option value="" disabled {{ old('supplier') ? '' : 'selected' }}>Choose supplier</option>
-                                    @foreach($listsup as $sup)
-                                        <option value="{{ $sup->id }}" {{ old('supplier') == $sup->id ? 'selected' : '' }}>
-                                            {{ $sup->company }}
-                                        </option>
-                                    @endforeach
-                                </select>
+                                <label class="form-label" for="add_supplier_search">Supplier <span class="text-danger">*</span></label>
+                                <div class="item-autocomplete" id="addSupplierAutocomplete">
+                                    <div class="item-autocomplete-input-wrap">
+                                        <i class="bi bi-search item-autocomplete-icon"></i>
+                                        <input type="text"
+                                               class="form-control item-autocomplete-input"
+                                               id="add_supplier_search"
+                                               placeholder="Start typing supplier or company…"
+                                               autocomplete="off"
+                                               value="{{ $oldAddSupplier ? (trim($oldAddSupplier->company ?: $oldAddSupplier->supplier) ?: '') : '' }}">
+                                        <button type="button" class="item-autocomplete-clear" aria-label="Clear supplier">&times;</button>
+                                    </div>
+                                    <input type="hidden" name="supplier" id="add_supplier" value="{{ old('supplier') }}">
+                                    <ul class="item-autocomplete-list" id="add_supplier_list" role="listbox" hidden></ul>
+                                </div>
                                 @error('supplier') <small class="text-danger">{{ $message }}</small> @enderror
+                                <div class="field-hint">Click the field to browse all suppliers, or type to search</div>
                             </div>
                             <div class="col-md-4">
                                 <label class="form-label" for="add_po">Purchase Order</label>
@@ -1009,13 +1027,21 @@
                         <div class="section-label">Supplier &amp; References</div>
                         <div class="row g-3">
                             <div class="col-md-4">
-                                <label class="form-label" for="edit_supplier">Supplier</label>
-                                <select class="form-select" name="supplier" id="edit_supplier">
-                                    <option value="" disabled>Choose supplier</option>
-                                    @foreach($listsup as $sup)
-                                        <option value="{{ $sup->id }}">{{ $sup->company }}</option>
-                                    @endforeach
-                                </select>
+                                <label class="form-label" for="edit_supplier_search">Supplier <span class="text-danger">*</span></label>
+                                <div class="item-autocomplete" id="editSupplierAutocomplete">
+                                    <div class="item-autocomplete-input-wrap">
+                                        <i class="bi bi-search item-autocomplete-icon"></i>
+                                        <input type="text"
+                                               class="form-control item-autocomplete-input"
+                                               id="edit_supplier_search"
+                                               placeholder="Start typing supplier or company…"
+                                               autocomplete="off">
+                                        <button type="button" class="item-autocomplete-clear" aria-label="Clear supplier">&times;</button>
+                                    </div>
+                                    <input type="hidden" name="supplier" id="edit_supplier" value="">
+                                    <ul class="item-autocomplete-list" id="edit_supplier_list" role="listbox" hidden></ul>
+                                </div>
+                                <div class="field-hint">Click the field to browse all suppliers, or type to search</div>
                             </div>
                             <div class="col-md-4">
                                 <label class="form-label" for="edit_po">Purchase Order</label>
@@ -1116,12 +1142,14 @@ const StockAlert = {
 };
 
 const STOCK_ITEMS = @json($stockItemsJson);
+const STOCK_SUPPLIERS = @json($stockSuppliersJson);
 
 function ItemAutocomplete(root, items, options) {
     options = options || {};
     this.root = root;
     this.items = items || [];
     this.getStoreFilterId = options.getStoreFilterId || null;
+    this.emptyText = options.emptyText || 'No items match your search';
     this.input = root.querySelector('.item-autocomplete-input');
     this.hidden = root.querySelector('input[type="hidden"]');
     this.list = root.querySelector('.item-autocomplete-list');
@@ -1181,7 +1209,7 @@ ItemAutocomplete.prototype.render = function (matches) {
     if (!matches.length) {
         const empty = document.createElement('li');
         empty.className = 'item-autocomplete-empty';
-        empty.textContent = 'No items match your search';
+        empty.textContent = this.emptyText;
         this.list.appendChild(empty);
         this.list.hidden = false;
         return;
@@ -1313,6 +1341,8 @@ ItemAutocomplete.prototype.onKeydown = function (e) {
 
 let addItemAutocomplete;
 let editItemAutocomplete;
+let addSupplierAutocomplete;
+let editSupplierAutocomplete;
 
 function stockEntryStoreIdFromForm(formId, fallbackStoreId) {
     const form = document.getElementById(formId);
@@ -1343,6 +1373,12 @@ $(document).ready(function () {
             return stockEntryStoreIdFromForm('editStockForm', activeStoreId);
         },
     });
+    addSupplierAutocomplete = new ItemAutocomplete(document.getElementById('addSupplierAutocomplete'), STOCK_SUPPLIERS, {
+        emptyText: 'No suppliers match your search',
+    });
+    editSupplierAutocomplete = new ItemAutocomplete(document.getElementById('editSupplierAutocomplete'), STOCK_SUPPLIERS, {
+        emptyText: 'No suppliers match your search',
+    });
 
     $('#add_store').on('change', function () {
         addItemAutocomplete.clear(false);
@@ -1355,6 +1391,10 @@ $(document).ready(function () {
 
     if (addItemAutocomplete.hidden.value) {
         addItemAutocomplete.root.classList.add('has-value');
+    }
+    if (addSupplierAutocomplete.hidden.value) {
+        addSupplierAutocomplete.setById(addSupplierAutocomplete.hidden.value);
+        addSupplierAutocomplete.root.classList.add('has-value');
     }
 
     if ($('#stockEntryTable').length && $.fn.DataTable) {
@@ -1376,7 +1416,7 @@ $(document).ready(function () {
             editItemAutocomplete.setById(data.item_id);
             $('#edit_mfg').val(data.manufacturing_date);
             $('#edit_expiry').val(data.expiry_date);
-            $('#edit_supplier').val(data.supplier_id);
+            editSupplierAutocomplete.setById(data.supplier_id);
             $('#edit_po').val(data.purchase_order);
             $('#edit_waybill').val(data.waybill);
             $('#edit_qty').val(data.qty);
@@ -1397,6 +1437,7 @@ $(document).ready(function () {
         const form = document.getElementById('addStockForm');
         form.reset();
         addItemAutocomplete.clear(false);
+        addSupplierAutocomplete.clear(false);
     });
 
     @if($errors->any() && !old('stock_id'))

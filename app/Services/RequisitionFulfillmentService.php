@@ -146,7 +146,7 @@ class RequisitionFulfillmentService
             ->orderBy('expiry_date', 'ASC')
             ->first();
 
-        $itemStoreId = (int) ($stock->store_id ?? ($centralStoreIds[0] ?? $ownerStoreId));
+        $itemStoreId = $ownerStoreId ?: (int) ($stock->store_id ?? ($centralStoreIds[0] ?? 0));
 
         if (!$itemStoreId) {
             throw new RuntimeException('No central store is configured for this requisition.');
@@ -194,6 +194,31 @@ class RequisitionFulfillmentService
     }
 
     /**
+     * Catalogue row to fulfill from the chosen store (same item name in that store, if any).
+     */
+    public function itemForFulfillmentStore(Item $item, Store $fulfillment): Item
+    {
+        $storeId = (int) $fulfillment->id;
+
+        if ((int) ($item->store_id ?? 0) === $storeId) {
+            return $item;
+        }
+
+        $name = mb_strtolower(trim((string) $item->name));
+
+        if ($name === '') {
+            return $item;
+        }
+
+        $match = Item::where('status', 'Active')
+            ->where('store_id', $storeId)
+            ->whereRaw('LOWER(TRIM(name)) = ?', [$name])
+            ->first();
+
+        return $match ?: $item;
+    }
+
+    /**
      * @return array{show_dropdown: bool, stores: array<int, array{id: int, name: string}>, auto_store_id: int|null}
      */
     public function fulfillmentChoices(Store $requesting, Item $item): array
@@ -215,41 +240,31 @@ class RequisitionFulfillmentService
             ];
         }
 
-        if ($mode === 'central') {
-            $meta = $this->resolveLineMetadata($requesting, $item);
-            $autoId = (int) $meta['item_store_id'];
-            $store = Store::find($autoId);
+        $allowedIds = $this->allowedFulfillmentStoreIds($requesting);
+        $candidateIds = $this->storeIdsWhereItemExists($item, $allowedIds, $hub);
 
-            return [
-                'show_dropdown' => false,
-                'stores'        => $store ? [['id' => $autoId, 'name' => $store->name]] : [],
-                'auto_store_id' => $autoId ?: null,
-            ];
-        }
+        $stores = Store::whereIn('id', $candidateIds)
+            ->orderBy('name')
+            ->get()
+            ->map(fn (Store $store) => ['id' => (int) $store->id, 'name' => $store->name])
+            ->values()
+            ->all();
 
-        $hubHasStock = $hub && $this->satelliteIssue->availableQty((int) $item->id, (int) $hub->id) > 0;
-        $centralStores = $this->centralStoresWithStock((int) $item->id);
-
-        $stores = [];
-        if ($hubHasStock && $hub) {
-            $stores[] = ['id' => (int) $hub->id, 'name' => $hub->name];
-        }
-        foreach ($centralStores as $store) {
-            $stores[] = ['id' => (int) $store->id, 'name' => $store->name];
-        }
-
-        $showDropdown = $hubHasStock && $centralStores->isNotEmpty();
-
+        $showDropdown = count($stores) >= 2;
         $autoStoreId = null;
+
         if (! $showDropdown) {
-            if ($hubHasStock && $hub) {
-                $autoStoreId = (int) $hub->id;
-            } elseif ($centralStores->count() === 1) {
-                $autoStoreId = (int) $centralStores->first()->id;
+            if (count($stores) === 1) {
+                $autoStoreId = $stores[0]['id'];
             } else {
-                $autoStoreId = (int) $this->resolveLineMetadata($requesting, $item)['item_store_id'];
+                $ownerStoreId = (int) ($item->store_id ?? 0);
+                $autoStoreId = ($ownerStoreId && in_array($ownerStoreId, $allowedIds, true))
+                    ? $ownerStoreId
+                    : (int) $this->resolveLineMetadata($requesting, $item)['item_store_id'];
             }
         }
+
+        $stores = $this->ensureStoreInChoices($stores, $autoStoreId);
 
         return [
             'show_dropdown' => $showDropdown,
@@ -258,35 +273,112 @@ class RequisitionFulfillmentService
         ];
     }
 
-    protected function centralStoresWithStock(int $itemId)
+    /**
+     * @param  array<int, array{id: int, name: string}>  $stores
+     * @return array<int, array{id: int, name: string}>
+     */
+    protected function ensureStoreInChoices(array $stores, ?int $storeId): array
     {
-        $centralIds = Store::where('store_group', 'central')
+        if (! $storeId) {
+            return $stores;
+        }
+
+        foreach ($stores as $store) {
+            if ((int) $store['id'] === $storeId) {
+                return $stores;
+            }
+        }
+
+        $store = Store::find($storeId);
+
+        if (! $store) {
+            return $stores;
+        }
+
+        $stores[] = ['id' => (int) $store->id, 'name' => $store->name];
+        usort($stores, fn ($a, $b) => strcasecmp($a['name'], $b['name']));
+
+        return array_values($stores);
+    }
+
+    /**
+     * @return array<int, int>
+     */
+    protected function allowedFulfillmentStoreIds(Store $requesting): array
+    {
+        $mode = $this->routingMode($requesting);
+        $hub = $this->hubStore();
+
+        if ($mode === 'hub') {
+            return $hub ? [(int) $hub->id] : [];
+        }
+
+        $ids = Store::where('store_group', 'central')
             ->where('status', 'Active')
             ->pluck('id')
             ->map(fn ($id) => (int) $id)
             ->all();
 
-        if (empty($centralIds)) {
-            return collect();
+        if ($mode === 'both' && $hub) {
+            $ids[] = (int) $hub->id;
         }
+
+        return array_values(array_unique($ids));
+    }
+
+    /**
+     * @param  array<int, int>  $allowedIds
+     * @return array<int, int>
+     */
+    protected function storeIdsWhereItemExists(Item $item, array $allowedIds, ?Store $hub): array
+    {
+        if (empty($allowedIds)) {
+            return [];
+        }
+
+        $name = mb_strtolower(trim((string) $item->name));
+        $catalogItemIds = [(int) $item->id];
+        $storeIds = [];
+
+        $ownerStoreId = (int) ($item->store_id ?? 0);
+        if ($ownerStoreId && in_array($ownerStoreId, $allowedIds, true)) {
+            $storeIds[] = $ownerStoreId;
+        }
+
+        if ($name !== '') {
+            $siblings = Item::where('status', 'Active')
+                ->whereIn('store_id', $allowedIds)
+                ->whereRaw('LOWER(TRIM(name)) = ?', [$name])
+                ->get(['id', 'store_id']);
+
+            foreach ($siblings as $sibling) {
+                $catalogItemIds[] = (int) $sibling->id;
+                $storeIds[] = (int) $sibling->store_id;
+            }
+        }
+
+        $catalogItemIds = array_values(array_unique($catalogItemIds));
 
         $stockedIds = DB::table('approve_stocks')
-            ->where('item_id', $itemId)
-            ->whereIn('store_id', $centralIds)
-            ->where('qty', '>', 0)
+            ->whereIn('item_id', $catalogItemIds)
+            ->whereIn('store_id', $allowedIds)
             ->where('status', 'approved')
-            ->whereDate('expiry_date', '>=', now())
             ->pluck('store_id')
             ->map(fn ($id) => (int) $id)
-            ->unique()
-            ->values()
             ->all();
 
-        if (empty($stockedIds)) {
-            return collect();
+        $storeIds = array_merge($storeIds, $stockedIds);
+
+        if ($hub && in_array((int) $hub->id, $allowedIds, true)) {
+            foreach ($catalogItemIds as $itemId) {
+                if ($this->satelliteIssue->hasReceipt((int) $itemId, (int) $hub->id)) {
+                    $storeIds[] = (int) $hub->id;
+                    break;
+                }
+            }
         }
 
-        return Store::whereIn('id', $stockedIds)->orderBy('name')->get();
+        return array_values(array_unique(array_intersect($storeIds, $allowedIds)));
     }
 
     public function fulfillmentLabelForRequestingStore(Store $requesting): string
@@ -315,5 +407,10 @@ class RequisitionFulfillmentService
     protected function storeIsSatellite(int $storeId): bool
     {
         return Store::where('id', $storeId)->where('store_group', 'satellite')->exists();
+    }
+
+    protected function storeIsCentral(int $storeId): bool
+    {
+        return $storeId > 0 && Store::where('id', $storeId)->where('store_group', 'central')->exists();
     }
 }

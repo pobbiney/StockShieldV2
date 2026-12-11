@@ -866,7 +866,7 @@
                             <option value="">Select store…</option>
                         </select>
                         @error('item_store_id') <small class="text-danger">{{ $message }}</small> @enderror
-                        <div class="field-hint">Item is in both hub and central — choose one</div>
+                        <div class="field-hint">You can request even if stock is 0 — the destination store decides</div>
                     </div>
                     <div class="col-md-2">
                         <label class="form-label">UoM</label>
@@ -1023,6 +1023,7 @@
                             <select class="form-select" name="item_store_id" id="edit_item_store_id">
                                 <option value="">Select store…</option>
                             </select>
+                            <div class="field-hint">You can request even if stock is 0 — the destination store decides</div>
                         </div>
                         <div class="col-md-6">
                             <label class="form-label">UoM</label>
@@ -1360,7 +1361,7 @@ function applyFulfillmentOptions(wrapSel, selectSel, itemId, preferredId) {
         type: 'POST',
         data: { item: itemId, _token: @json(csrf_token()) },
         success: function (data) {
-            if (!data || !data.show_dropdown || !data.stores || !data.stores.length) {
+            if (!data || !data.stores || !data.stores.length) {
                 return;
             }
 
@@ -1370,8 +1371,13 @@ function applyFulfillmentOptions(wrapSel, selectSel, itemId, preferredId) {
             });
             $(wrapSel).prop('hidden', false);
             select.prop('required', true);
-            if (preferredId) {
-                select.val(String(preferredId));
+
+            const mustChoose = !!data.show_dropdown;
+            const preselect = preferredId
+                || (!mustChoose && (data.auto_store_id || data.stores[0].id));
+
+            if (preselect) {
+                select.val(String(preselect));
             }
         },
     });

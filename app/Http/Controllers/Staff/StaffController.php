@@ -123,7 +123,7 @@ class StaffController extends Controller
         'code' => 'required',
         'supplier' => 'required',
         'phone' => 'required',
-        // 'email' => 'required|email',
+        'email' => 'nullable|email',
         'company' => 'required',
          
         'city' => 'required',
@@ -143,7 +143,7 @@ class StaffController extends Controller
              $insertCat->code = trim($request->code);
             $insertCat->supplier = trim($request->supplier);
             $insertCat->phone = $request->phone;
-            $insertCat->email = $request->email;
+            $insertCat->email = $request->filled('email') ? trim($request->email) : null;
             $insertCat->company = $request->company;
             $insertCat->city = $request->city;
             $insertCat->tin_number = $request->tin_number;
@@ -177,7 +177,7 @@ class StaffController extends Controller
         'code' => 'required',
         'supplier' => 'required',
         'phone' => 'required',
-        'email' => 'required|email',
+        'email' => 'nullable|email',
         'company' => 'required',
          
         'city' => 'required',
@@ -198,7 +198,7 @@ class StaffController extends Controller
         $supplier->code = trim($request->code);
         $supplier->supplier = trim($request->supplier);
         $supplier->phone = $request->phone;
-        $supplier->email = $request->email;
+        $supplier->email = $request->filled('email') ? trim($request->email) : null;
         $supplier->company = $request->company;
         $supplier->city = $request->city;
         $supplier->tin_number = $request->tin_number;

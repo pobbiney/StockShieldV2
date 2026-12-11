@@ -314,6 +314,8 @@ class RequisitionController extends Controller
             ->orderByDesc('id')
             ->get();
 
+        $this->realignPendingFulfillmentStores($cartItems, $activeStore);
+
         $pendingCount = $cartItems->count();
         $totalQtyRequested = (int) $cartItems->sum('qty_requested');
         $uniqueItems = $cartItems->pluck('item_id')->unique()->count();
@@ -373,6 +375,7 @@ class RequisitionController extends Controller
                 $item,
                 $request->filled('item_store_id') ? (int) $request->item_store_id : null
             );
+            $item = $this->requisitionFulfillment->itemForFulfillmentStore($item, $fulfillmentStore);
             $lineMeta = $this->requisitionFulfillment->resolveLineMetadataForFulfillmentStore($fulfillmentStore, $item);
         } catch (RuntimeException $e) {
             return redirect()->route('Requisition')->with('message_error', $e->getMessage());
@@ -441,6 +444,7 @@ class RequisitionController extends Controller
                 $item,
                 $request->filled('item_store_id') ? (int) $request->item_store_id : null
             );
+            $item = $this->requisitionFulfillment->itemForFulfillmentStore($item, $fulfillmentStore);
             $lineMeta = $this->requisitionFulfillment->resolveLineMetadataForFulfillmentStore($fulfillmentStore, $item);
         } catch (RuntimeException $e) {
             return redirect()->route('Requisition')->with('message_error', $e->getMessage());
@@ -484,17 +488,51 @@ class RequisitionController extends Controller
         }
     }
 
+    protected function realignPendingFulfillmentStores($cartItems, ?Store $requesting): void
+    {
+        if (! $requesting) {
+            return;
+        }
+
+        foreach ($cartItems as $line) {
+            $item = $line->itemname;
+
+            if (! $item) {
+                continue;
+            }
+
+            try {
+                $choices = $this->requisitionFulfillment->fulfillmentChoices($requesting, $item);
+            } catch (RuntimeException $e) {
+                continue;
+            }
+
+            if ($choices['show_dropdown']) {
+                continue;
+            }
+
+            $autoId = (int) ($choices['auto_store_id'] ?? 0);
+
+            if ($autoId && (int) $line->item_store_id !== $autoId) {
+                $line->item_store_id = $autoId;
+                $line->save();
+                $line->setRelation('sourceStore', Store::find($autoId));
+            }
+        }
+    }
+
     protected function resolveFulfillmentStore(Store $requesting, Item $item, ?int $postedStoreId): Store
     {
         $choices = $this->requisitionFulfillment->fulfillmentChoices($requesting, $item);
+        $allowedIds = collect($choices['stores'])->pluck('id')->map(fn ($id) => (int) $id)->all();
 
         if ($choices['show_dropdown']) {
-            $allowedIds = collect($choices['stores'])->pluck('id')->map(fn ($id) => (int) $id)->all();
-
             if (!$postedStoreId || !in_array($postedStoreId, $allowedIds, true)) {
                 throw new RuntimeException('Select the store you are requesting from.');
             }
 
+            $store = Store::find($postedStoreId);
+        } elseif ($postedStoreId && in_array($postedStoreId, $allowedIds, true)) {
             $store = Store::find($postedStoreId);
         } else {
             $store = Store::find($choices['auto_store_id']);
@@ -605,8 +643,30 @@ class RequisitionController extends Controller
         $pendingCount = $listrequest->filter(fn (ItemRequest $row) => in_array($row->fulfillmentStatus(), ['pending', 'partial'], true))->count();
         $rejectedCount = $listrequest->filter(fn (ItemRequest $row) => $row->status === 'rejected')->count();
 
+        $requisitions = $listrequest
+            ->groupBy('requisition_no')
+            ->map(function ($lines) {
+                $first = $lines->first();
+                $status = $this->myRequestGroupStatus($lines);
+
+                return (object) [
+                    'requisition_no'      => $first->requisition_no,
+                    'source_store'        => $first->sourceStore,
+                    'submitted_at'        => $lines->max('created_at'),
+                    'line_count'          => $lines->count(),
+                    'total_qty_requested' => (int) $lines->sum(fn (ItemRequest $row) => $row->effectiveRequestedQuantity()),
+                    'total_qty_issued'    => (int) $lines->sum(fn (ItemRequest $row) => $row->effectiveIssuedQuantity()),
+                    'status_class'        => $status['class'],
+                    'status_label'        => $status['label'],
+                    'lines'               => $lines->sortBy('id')->values(),
+                ];
+            })
+            ->sortByDesc(fn ($group) => optional($group->submitted_at)?->timestamp ?? 0)
+            ->values();
+
         return view('requisition.MyRequest', [
             'listrequest'       => $listrequest,
+            'requisitions'      => $requisitions,
             'activeStore'       => $activeStore,
             'totalCount'        => $totalCount,
             'totalQtyRequested' => $totalQtyRequested,
@@ -615,6 +675,30 @@ class RequisitionController extends Controller
             'pendingCount'      => $pendingCount,
             'rejectedCount'     => $rejectedCount,
         ]);
+    }
+
+    protected function myRequestGroupStatus($lines): array
+    {
+        $statuses = collect($lines)->map(fn (ItemRequest $row) => $row->fulfillmentStatus())->unique()->values();
+
+        if ($statuses->count() === 1) {
+            $line = collect($lines)->first();
+
+            return [
+                'class' => $line->statusClass(),
+                'label' => $line->statusLabel(),
+            ];
+        }
+
+        if (collect($lines)->every(fn (ItemRequest $row) => in_array($row->fulfillmentStatus(), ['fulfilled', 'received'], true))) {
+            return ['class' => 'fulfilled', 'label' => 'Fulfilled'];
+        }
+
+        if (collect($lines)->contains(fn (ItemRequest $row) => in_array($row->fulfillmentStatus(), ['partial', 'fulfilled', 'received'], true))) {
+            return ['class' => 'partial', 'label' => 'Partially Issued'];
+        }
+
+        return ['class' => 'submitted', 'label' => 'In Progress'];
     }
 
     public function getApproveRequestView()
@@ -1283,15 +1367,22 @@ class RequisitionController extends Controller
             })->values();
 
             $requestedQty = $lines->first(fn ($row) => $row->qty_requested !== null)?->qty_requested;
+            $available = $this->availableQtyForIssueGroup($first);
+            $preparedBatchNumbers = $batchLines->pluck('batch_number')->filter()->map(fn ($n) => (string) $n)->all();
+            $extraBatches = collect($available['batches'])
+                ->reject(fn ($batch) => in_array((string) ($batch['batch_number'] ?? ''), $preparedBatchNumbers, true))
+                ->values();
 
             return (object) [
-                'item_id'       => $first->item_id,
-                'itemcode'      => $first->itemcode,
-                'itemname'      => $first->itemname,
-                'requested_qty' => $requestedQty !== null ? (int) $requestedQty : (int) $batchLines->sum('prepared_qty'),
-                'prepared_qty'  => (int) $batchLines->sum('prepared_qty'),
-                'total_balance' => (int) $batchLines->sum('balance'),
-                'lines'         => $batchLines,
+                'item_id'        => $first->item_id,
+                'itemcode'       => $first->itemcode,
+                'itemname'       => $first->itemname,
+                'requested_qty'  => $requestedQty !== null ? (int) $requestedQty : (int) $batchLines->sum('prepared_qty'),
+                'prepared_qty'   => (int) $batchLines->sum('prepared_qty'),
+                'total_balance'  => (int) $batchLines->sum('balance'),
+                'available_qty'  => (int) $available['qty'],
+                'extra_batches'  => $extraBatches,
+                'lines'          => $batchLines,
             ];
         })->values();
 
@@ -1301,5 +1392,52 @@ class RequisitionController extends Controller
             'itembalance'   => $itembalance,
             'requisitionNo' => $decodeID,
         ]);
+    }
+
+    /**
+     * @return array{qty: int, batches: array<int, array{batch_number: ?string, qty: int}>}
+     */
+    protected function availableQtyForIssueGroup($issue): array
+    {
+        $itemId = (int) $issue->item_id;
+        $storeId = (int) $issue->store_id;
+
+        if ($issue instanceof SatelliteItemIssue) {
+            $receipts = SatelliteStockReceipt::where('item_id', $itemId)
+                ->where('store_id', $storeId)
+                ->where('qty', '>', 0)
+                ->where(function ($query) {
+                    $query->whereNull('expiry_date')
+                        ->orWhereDate('expiry_date', '>=', now());
+                })
+                ->orderBy('expiry_date')
+                ->orderBy('id')
+                ->get(['batch_number', 'qty']);
+
+            return [
+                'qty'     => (int) $receipts->sum('qty'),
+                'batches' => $receipts->map(fn ($receipt) => [
+                    'batch_number' => $receipt->batch_number,
+                    'qty'          => (int) $receipt->qty,
+                ])->all(),
+            ];
+        }
+
+        $batches = ApproveStock::where('item_id', $itemId)
+            ->where('store_id', $storeId)
+            ->where('status', 'approved')
+            ->where('qty', '>', 0)
+            ->whereDate('expiry_date', '>=', now())
+            ->orderBy('expiry_date')
+            ->orderBy('id')
+            ->get(['batch_number', 'qty']);
+
+        return [
+            'qty'     => (int) $batches->sum('qty'),
+            'batches' => $batches->map(fn ($batch) => [
+                'batch_number' => $batch->batch_number,
+                'qty'          => (int) $batch->qty,
+            ])->all(),
+        ];
     }
 }

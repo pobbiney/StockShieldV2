@@ -283,6 +283,22 @@
 
     .btn-rp-print:hover { color: #fff; opacity: 0.9; }
 
+    .btn-rp-excel {
+        display: inline-flex;
+        align-items: center;
+        gap: 0.35rem;
+        padding: 0.5rem 1rem;
+        border-radius: 0.625rem;
+        border: none;
+        background: #15803d;
+        color: #fff;
+        font-size: 0.82rem;
+        font-weight: 600;
+        text-decoration: none;
+    }
+
+    .btn-rp-excel:hover { color: #fff; background: #166534; }
+
     .btn-rp-back {
         display: inline-flex;
         align-items: center;
