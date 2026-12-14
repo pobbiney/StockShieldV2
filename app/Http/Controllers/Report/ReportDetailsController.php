@@ -2,12 +2,14 @@
 
 namespace App\Http\Controllers\Report;
 
+use App\Exports\DetailedCommodityReportExport;
 use App\Http\Controllers\Controller;
 use App\Models\Item;
 use App\Models\Store;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
+use Maatwebsite\Excel\Facades\Excel;
 use stdClass;
 
 class ReportDetailsController extends Controller
@@ -157,7 +159,10 @@ class ReportDetailsController extends Controller
         $store_id = $request->department;
 
         $liststores = Store::where('status', 'Active')->get();
-        $reportData = $this->buildDetailedCommodityReportData($start_date, $end_date, $store_id);
+        $reportData = $this->excludeDetailedCommodityItems(
+            $this->buildDetailedCommodityReportData($start_date, $end_date, $store_id),
+            $request->input('exclude', [])
+        );
 
         return view('report.printCommodityDetailedReport', compact(
             'reportData',
@@ -165,6 +170,48 @@ class ReportDetailsController extends Controller
             'start_date',
             'end_date',
             'store_id'
+        ));
+    }
+
+    public function exportCommodityDetailReport(Request $request)
+    {
+        $startDate = $request->input('start_date');
+        $endDate = $request->input('end_date');
+        $storeId = $request->input('department');
+
+        $reportData = $this->excludeDetailedCommodityItems(
+            $this->buildDetailedCommodityReportData($startDate, $endDate, $storeId),
+            $request->input('exclude', [])
+        );
+        $store = Store::find($storeId);
+
+        $filename = 'detailed-commodity-report';
+        if ($startDate && $endDate) {
+            $filename .= "-{$startDate}-to-{$endDate}";
+        }
+
+        return Excel::download(
+            new DetailedCommodityReportExport($reportData, $startDate, $endDate, $store?->name),
+            $filename . '.xlsx'
+        );
+    }
+
+    /**
+     * @param  array<int, array<string, mixed>>  $reportData
+     * @param  mixed  $excludedIds
+     * @return array<int, array<string, mixed>>
+     */
+    private function excludeDetailedCommodityItems(array $reportData, $excludedIds): array
+    {
+        $excludedIds = array_values(array_filter(array_map('intval', (array) $excludedIds)));
+
+        if (!$excludedIds) {
+            return $reportData;
+        }
+
+        return array_values(array_filter(
+            $reportData,
+            fn (array $item) => !in_array((int) $item['id'], $excludedIds, true)
         ));
     }
 
