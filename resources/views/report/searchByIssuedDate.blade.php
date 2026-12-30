@@ -21,7 +21,10 @@ $backUrl = route('IssuedItemsReport');
 
 @if(isset($liststock) && $liststock->count() > 0)
 @section('results-actions')
-<a href="{{ route('report.issued-item-date-print', ['department' => request()->department, 'start_date' => request()->start_date, 'end_date' => request()->end_date]) }}" target="_blank" class="btn-rp-print"><i class="bi bi-printer"></i> Print</a>
+<div class="d-flex flex-wrap gap-2">
+    <a href="{{ route('report.issued-item-date-print', ['department' => request()->department, 'start_date' => request()->start_date, 'end_date' => request()->end_date]) }}" target="_blank" class="btn-rp-print mb-0"><i class="bi bi-printer"></i> Print</a>
+    <a href="{{ route('report.issued-item-date-excel', ['department' => request()->department, 'start_date' => request()->start_date, 'end_date' => request()->end_date]) }}" class="btn-rp-excel"><i class="bi bi-file-earmark-excel"></i> Export Excel</a>
+</div>
 @endsection
 
 @section('results')

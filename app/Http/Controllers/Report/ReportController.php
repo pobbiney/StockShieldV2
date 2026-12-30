@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Report;
 
+use App\Exports\IssuedDateExport;
 use App\Exports\IssuedDepartmentDateExport;
 use App\Http\Controllers\Controller;
 use App\Models\Item;
@@ -739,6 +740,33 @@ public function searchStockLevelReport(Request $request)
     );
     }
 
+    public function exportIssuedItemDateReport(Request $request)
+    {
+        $request->validate([
+            'start_date' => 'required|date',
+            'end_date' => 'required|date',
+            'department' => 'required',
+        ]);
+
+        $liststock = $this->issuedItemsForStore((int) $request->department, 'id', 'desc', [
+            'start_date' => $request->start_date,
+            'end_date' => $request->end_date,
+        ]);
+        $store = Store::find($request->department);
+        $startDate = $request->start_date;
+        $endDate = $request->end_date;
+
+        $filename = 'issued-items-by-date';
+        if ($startDate && $endDate) {
+            $filename .= "-{$startDate}-to-{$endDate}";
+        }
+
+        return Excel::download(
+            new IssuedDateExport($liststock, $startDate, $endDate, $store?->name),
+            $filename.'.xlsx'
+        );
+    }
+
 
      public function getsearchIssuedItemByDateIntevView()
     {
@@ -1042,20 +1070,20 @@ public function searchStockLevelReport(Request $request)
         $listdept = array_map('intval', explode('~', Auth::user()->department_id));
         $liststores = Store::whereIn('id', $listdept)->get();
         $liststock = $this->issuedDepartmentDateItems($request);
-        $store = Store::find($request->department);
+        $storeLabel = $this->issuedDepartmentDateStoreLabel($liststock);
 
         return view(
             'report.printIssuedItemDepartmentDate',
-            compact('liststock', 'store', 'liststores', 'startDate', 'endDate')
+            compact('liststock', 'storeLabel', 'liststores', 'startDate', 'endDate')
         );
     }
 
     public function exportIssuedItemDateDepartReport(Request $request)
     {
         $liststock = $this->issuedDepartmentDateItems($request);
-        $store = Store::find($request->department);
         $startDate = $request->start_date;
         $endDate = $request->end_date;
+        $storeLabel = $this->issuedDepartmentDateStoreLabel($liststock);
 
         $filename = 'issued-department-date';
         if ($startDate && $endDate) {
@@ -1064,26 +1092,31 @@ public function searchStockLevelReport(Request $request)
         $filename .= '.xlsx';
 
         return Excel::download(
-            new IssuedDepartmentDateExport($liststock, $startDate, $endDate, $store?->name),
+            new IssuedDepartmentDateExport($liststock, $startDate, $endDate, $storeLabel),
             $filename
         );
     }
 
     protected function issuedDepartmentDateItems(Request $request)
     {
+        $storeIds = $this->issuedDepartmentDateStoreIds($request);
+
+        $request->merge(['department' => $storeIds]);
         $request->validate([
             'start_date' => 'required|date',
             'end_date' => 'required|date',
-            'department' => 'required',
+            'department' => 'required|array|min:1',
+            'department.*' => 'integer',
         ]);
 
         $issues = ItemIssue::with(['itemname.unitname', 'issuefrom', 'storename', 'staffname', 'itemRequest.staffname'])
-            ->where('issue_to', $request->department)
+            ->whereIn('issue_to', $storeIds)
             ->where('status', 'issued')
             ->whereBetween('created_at', [
                 $request->start_date.' 00:00:00',
                 $request->end_date.' 23:59:59',
             ])
+            ->orderBy('issue_to')
             ->orderBy('id', 'DESC')
             ->get();
 
@@ -1109,6 +1142,34 @@ public function searchStockLevelReport(Request $request)
         }
 
         return $issues;
+    }
+
+    /**
+     * @return array<int, int>
+     */
+    protected function issuedDepartmentDateStoreIds(Request $request): array
+    {
+        $raw = $request->input('department', []);
+
+        if (! is_array($raw)) {
+            $raw = preg_split('/[~,]/', (string) $raw) ?: [];
+        }
+
+        $ids = array_values(array_unique(array_filter(array_map('intval', $raw))));
+        $allowed = array_map('intval', explode('~', (string) Auth::user()->department_id));
+
+        return array_values(array_intersect($ids, $allowed));
+    }
+
+    protected function issuedDepartmentDateStoreLabel($liststock): string
+    {
+        $names = collect($liststock)
+            ->map(fn ($issue) => optional($issue->storename)->name)
+            ->filter()
+            ->unique()
+            ->values();
+
+        return $names->isNotEmpty() ? $names->implode(', ') : 'Selected stores';
     }
 
      public function getsearchIssuedItemByDepartDateIntevView()

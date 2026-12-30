@@ -243,6 +243,9 @@ Route::post('searchByIssuedDate',[ReportController::class,'searchByIssuedDate'])
 Route::get('/issued-item-date-print',
     [ReportController::class, 'printIssuedItemDateReport'])
     ->middleware('auth')  ->name('report.issued-item-date-print');
+Route::get('/issued-item-date-excel',
+    [ReportController::class, 'exportIssuedItemDateReport'])
+    ->middleware('auth')->name('report.issued-item-date-excel');
 
 Route::get('searchIssuedItemByDateIntev',[ReportController::class,'getsearchIssuedItemByDateIntevView'])->name('searchIssuedItemByDateIntev');
 Route::post('searchIssuedItemByDateIntev',[ReportController::class,'searchIssuedItemByDateIntev'])->name('report.searchIssuedItemByDateIntev-report');

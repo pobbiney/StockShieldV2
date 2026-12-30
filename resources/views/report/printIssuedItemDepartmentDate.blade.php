@@ -494,7 +494,7 @@ tfoot td {
     </div>
     <div class="meta-cell">
       <div class="meta-label">Department / Store</div>
-      <div class="meta-value">{{ $store->name }}</div>
+      <div class="meta-value">{{ $storeLabel ?? 'Selected stores' }}</div>
     </div>
     <div class="meta-cell">
       <div class="meta-label">Generated On</div>
@@ -575,11 +575,16 @@ tfoot td {
             </tr>
         </thead>
     <tbody>
-            
-                @php  $grandTotal = 0; $totalqty = 0; @endphp
-            @foreach($liststock as $lists)
-            
-
+                @php
+                    $grandTotal = 0;
+                    $totalqty = 0;
+                    $groupedStock = $liststock->groupBy('issue_to')->filter(fn ($rows) => $rows->count() > 0);
+                @endphp
+            @foreach($groupedStock as $storeRows)
+            <tr>
+                <td colspan="13"><b>{{ optional($storeRows->first()->storename)->name ?? 'Unknown store' }} ({{ $storeRows->count() }})</b></td>
+            </tr>
+            @foreach($storeRows as $lists)
             @php
                 $lineTotal = $lists->amount * $lists->qty;
                 $grandTotal += $lineTotal;
@@ -590,10 +595,8 @@ tfoot td {
                 <td> {{ $lists->itemname->item_code }}</td>
                 <td>{{ $lists->itemname->name}}</td>
                 <td>{{ $lists->itemname->unitname->name}}</td>
-                
                 <td>{{ $lists->issuefrom->name}}</td>
                 <td>{{ $lists->storename->name}}</td>
-                
                 <td>{{ $lists->invoice_number}}</td>
                 <td>{{ $lists->requestedByName() ?? '—' }}</td>
                 <td>{{ $lists->staffname->name ?? '—' }}</td>
@@ -601,15 +604,9 @@ tfoot td {
                 <td><b>{{ rp_qty($lists->qty) }}</b></td>
                 <td><b>{{ rp_amt($lists->amount) }}</b></td>
                 <td><b>{{ rp_amt($lineTotal) }}</b></td>
-                                                
-                
-        
-                
-                    
             </tr>
             @endforeach
-             
-                                            
+            @endforeach
       </tbody>
       <tfoot>
         <tr>
